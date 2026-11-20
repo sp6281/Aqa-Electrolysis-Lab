@@ -1,0 +1,6 @@
+{
+  "name": "ElectroLab AQA",
+  "description": "Interactive GCSE AQA Chemistry electrolysis simulator covering molten salts, aqueous solutions, cell anatomy, aluminium extraction in cryolite, product predictions, and half-equation practice.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
