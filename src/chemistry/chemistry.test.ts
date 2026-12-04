@@ -152,3 +152,92 @@ test('aluminium oxide in cryolite lowers melting point from 2072 C to 950 C and 
   const replaced = replaceCarbonAnodes(running);
   assert.equal(replaced.anodeMassPercent, 100);
 });
+
+import {
+  formatGasRiseLabel,
+  getAluminiumElectrodeMechanism,
+  getElectrodeMechanism,
+} from './microscope';
+
+test('microscope mechanism models diatomic gas pairing and spectator ions for NaCl(aq)', () => {
+  const brine = ELECTROLYTE_EXPERIMENTS.find((e) => e.id === 'nacl-aq')!;
+  const cathode = getElectrodeMechanism(brine, 'cathode');
+  assert.equal(cathode.kind, 'cathode-hydrogen');
+  assert.equal(cathode.gasRisingLabel, 'Hydrogen gas (H₂)');
+  assert.equal(cathode.reactingIonCount, 2);
+  assert.equal(cathode.electronsTransferred, 2);
+  assert.equal(cathode.spectatorIonSymbol, 'Na⁺');
+  assert.equal(cathode.steps.length, 3);
+
+  const anode = getElectrodeMechanism(brine, 'anode');
+  assert.equal(anode.kind, 'anode-halide');
+  assert.equal(anode.gasRisingLabel, 'Chlorine gas (Cl₂)');
+  assert.equal(anode.reactingIonSymbol, 'Cl⁻');
+  assert.equal(anode.spectatorIonSymbol, 'OH⁻');
+});
+
+test('microscope mechanism models 4OH- oxidation to O2 + 2H2O and Cu2+ metal plating for CuSO4(aq)', () => {
+  const cuso4 = ELECTROLYTE_EXPERIMENTS.find((e) => e.id === 'cuso4-aq')!;
+  const cathode = getElectrodeMechanism(cuso4, 'cathode');
+  assert.equal(cathode.kind, 'cathode-metal');
+  assert.equal(cathode.isGas, false);
+  assert.equal(cathode.electronsTransferred, 2);
+  assert.equal(cathode.spectatorIonSymbol, 'H⁺');
+
+  const anode = getElectrodeMechanism(cuso4, 'anode');
+  assert.equal(anode.kind, 'anode-hydroxide');
+  assert.equal(anode.gasRisingLabel, 'Oxygen gas (O₂)');
+  assert.equal(anode.reactingIonCount, 4);
+  assert.equal(anode.electronsTransferred, 4);
+  assert.equal(anode.spectatorIonSymbol, 'SO₄²⁻');
+});
+
+test('aluminium anode zoom models O2 formation and carbon burn-away to CO2', () => {
+  const alAnode = getAluminiumElectrodeMechanism('anode');
+  assert.equal(alAnode.kind, 'aluminium-anode');
+  assert.equal(alAnode.electronsTransferred, 4);
+  assert.equal(alAnode.gasRisingLabel, 'Carbon dioxide gas (CO₂)');
+  assert.equal(alAnode.secondaryReaction, 'C(s) + O2(g) -> CO2(g)');
+  assert.equal(formatGasRiseLabel('Bromine', 'Br2(g)'), 'Bromine vapour (Br₂)');
+});
+
+import {
+  computeSolutionOpacity,
+  createInitialDepositionState,
+  stepLabDeposition,
+} from './electrolytes';
+
+test('metal deposition builds up proportionally to current and pauses when power is off', () => {
+  const cuso4 = ELECTROLYTE_EXPERIMENTS.find((e) => e.id === 'cuso4-aq')!;
+  const offSim = evaluateElectrolysis(cuso4, 'aqueous', false, 6);
+  const lowSim = evaluateElectrolysis(cuso4, 'aqueous', true, 4);
+  const highSim = evaluateElectrolysis(cuso4, 'aqueous', true, 12);
+
+  const initial = createInitialDepositionState();
+  // Power off -> no deposition
+  const stayedZero = stepLabDeposition(initial, offSim, cuso4, 1);
+  assert.equal(stayedZero.depositProgress, 0);
+  assert.equal(stayedZero.depositedMassGrams, 0);
+
+  // Higher voltage/current deposits faster
+  const afterLow = stepLabDeposition(initial, lowSim, cuso4, 1);
+  const afterHigh = stepLabDeposition(initial, highSim, cuso4, 1);
+  assert.ok(afterLow.depositProgress > 0);
+  assert.ok(afterHigh.depositProgress > afterLow.depositProgress);
+  assert.ok(afterHigh.depositedMassGrams > afterLow.depositedMassGrams);
+
+  // Caps cleanly at 100%
+  const maxed = stepLabDeposition(afterHigh, highSim, cuso4, 60);
+  assert.equal(maxed.depositProgress, 100);
+  assert.equal(maxed.depositedMassGrams, 1.6);
+});
+
+test('blue Cu2+(aq) solution visibly fades as copper plates onto the cathode', () => {
+  const cuso4 = ELECTROLYTE_EXPERIMENTS.find((e) => e.id === 'cuso4-aq')!;
+  const startOpacity = computeSolutionOpacity(cuso4, 0);
+  const endOpacity = computeSolutionOpacity(cuso4, 100);
+  assert.equal(startOpacity, cuso4.solutionTintOpacity);
+  assert.ok(endOpacity < startOpacity * 0.4);
+});
+
+

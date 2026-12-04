@@ -1,12 +1,20 @@
-import { useState } from 'react';
-import { Flame, Power, RotateCcw, TestTube2, Zap } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Flame, Microscope, Power, RotateCcw, TestTube2, Zap } from 'lucide-react';
 import {
   ELECTROLYTE_EXPERIMENTS,
+  createInitialDepositionState,
   evaluateElectrolysis,
+  stepLabDeposition,
+  type LabDepositionState,
 } from '../chemistry/electrolytes';
+import {
+  getElectrodeMechanism,
+  type ElectrodeSide,
+} from '../chemistry/microscope';
 import type { ElectrolyteMode, PhysicalState } from '../chemistry/types';
 import { ChemFormula } from './ChemFormula';
 import { ElectrolyticCellSVG } from './ElectrolyticCellSVG';
+import { ElectrodeZoomView } from './ElectrodeZoomSVG';
 
 export function LiveLabView() {
   const [modeFilter, setModeFilter] = useState<ElectrolyteMode>('molten');
@@ -15,12 +23,27 @@ export function LiveLabView() {
   const [isPowerOn, setIsPowerOn] = useState<boolean>(false);
   const [voltage, setVoltage] = useState<number>(6);
   const [activeGasTest, setActiveGasTest] = useState<'cathode' | 'anode' | null>(null);
+  const [zoomTarget, setZoomTarget] = useState<ElectrodeSide | null>(null);
+  const [deposition, setDeposition] = useState<LabDepositionState>(createInitialDepositionState);
 
   const experiment =
     ELECTROLYTE_EXPERIMENTS.find((e) => e.id === selectedId) ?? ELECTROLYTE_EXPERIMENTS[0];
 
   const filteredExperiments = ELECTROLYTE_EXPERIMENTS.filter((e) => e.mode === modeFilter);
   const simulation = evaluateElectrolysis(experiment, physicalState, isPowerOn, voltage);
+  const activeMechanism = zoomTarget ? getElectrodeMechanism(experiment, zoomTarget) : null;
+  const producesMetal =
+    experiment.cathode.appearance === 'metal-coat' ||
+    experiment.cathode.appearance === 'molten-metal';
+
+  // Live electrolysis timer: progressively builds up deposited metal proportional to current
+  useEffect(() => {
+    if (!simulation.canConduct || simulation.currentAmps <= 0) return;
+    const timer = window.setInterval(() => {
+      setDeposition((prev) => stepLabDeposition(prev, simulation, experiment, 0.25));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [simulation.canConduct, simulation.currentAmps, experiment]);
 
   const handleModeChange = (nextMode: ElectrolyteMode) => {
     setModeFilter(nextMode);
@@ -29,6 +52,7 @@ export function LiveLabView() {
       setSelectedId(firstInMode.id);
       setPhysicalState(firstInMode.mode);
       setActiveGasTest(null);
+      setDeposition(createInitialDepositionState());
     }
   };
 
@@ -38,6 +62,7 @@ export function LiveLabView() {
     setSelectedId(found.id);
     setPhysicalState(found.mode);
     setActiveGasTest(null);
+    setDeposition(createInitialDepositionState());
   };
 
   const handleReset = () => {
@@ -45,6 +70,8 @@ export function LiveLabView() {
     setVoltage(6);
     setPhysicalState(experiment.mode);
     setActiveGasTest(null);
+    setZoomTarget(null);
+    setDeposition(createInitialDepositionState());
   };
 
   return (
@@ -95,15 +122,89 @@ export function LiveLabView() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT ZONE: Interactive Cell Stage + Observations + Half Equations */}
         <div className="lg:col-span-7 xl:col-span-8 space-y-5">
-          {/* Primary Apparatus SVG */}
-          <ElectrolyticCellSVG
-            experiment={experiment}
-            physicalState={physicalState}
-            isPowerOn={isPowerOn}
-            voltage={voltage}
-            simulation={simulation}
-            activeGasTest={activeGasTest}
-          />
+          {/* Camera / Microscope Zoom Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+              <Microscope className="w-3.5 h-3.5 text-[#0F4C81]" />
+              Inspect Electrode Chemistry
+            </span>
+            <div
+              className="inline-flex items-center p-1 bg-slate-100 rounded-lg border border-slate-200"
+              role="group"
+              aria-label="Cell view zoom"
+            >
+              <button
+                type="button"
+                onClick={() => setZoomTarget(null)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  zoomTarget === null
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Full Cell
+              </button>
+              <button
+                type="button"
+                disabled={physicalState === 'solid'}
+                onClick={() => {
+                  setIsPowerOn(true);
+                  setZoomTarget('cathode');
+                }}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  physicalState === 'solid'
+                    ? 'text-slate-400 cursor-not-allowed'
+                    : zoomTarget === 'cathode'
+                      ? 'bg-[#0284C7] text-white shadow-sm cursor-pointer'
+                      : 'text-slate-700 hover:text-slate-900 cursor-pointer'
+                }`}
+              >
+                Zoom: Cathode (−)
+              </button>
+              <button
+                type="button"
+                disabled={physicalState === 'solid'}
+                onClick={() => {
+                  setIsPowerOn(true);
+                  setZoomTarget('anode');
+                }}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  physicalState === 'solid'
+                    ? 'text-slate-400 cursor-not-allowed'
+                    : zoomTarget === 'anode'
+                      ? 'bg-[#DC2626] text-white shadow-sm cursor-pointer'
+                      : 'text-slate-700 hover:text-slate-900 cursor-pointer'
+                }`}
+              >
+                Zoom: Anode (+)
+              </button>
+            </div>
+          </div>
+
+          {/* Primary Apparatus SVG OR Atomic Microscope Zoom */}
+          {zoomTarget && activeMechanism && physicalState !== 'solid' ? (
+            <ElectrodeZoomView
+              mechanism={activeMechanism}
+              isActive={simulation.canConduct && isPowerOn}
+              depositProgress={deposition.depositProgress}
+              onExitZoom={() => setZoomTarget(null)}
+            />
+          ) : (
+            <ElectrolyticCellSVG
+              experiment={experiment}
+              physicalState={physicalState}
+              isPowerOn={isPowerOn}
+              voltage={voltage}
+              simulation={simulation}
+              activeGasTest={activeGasTest}
+              depositProgress={deposition.depositProgress}
+              depositedMassGrams={deposition.depositedMassGrams}
+              onZoomElectrode={(side) => {
+                setIsPowerOn(true);
+                setZoomTarget(side);
+              }}
+            />
+          )}
 
           {/* Live Status Summary Strip */}
           <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -137,6 +238,19 @@ export function LiveLabView() {
                   {simulation.currentAmps.toFixed(2)} A
                 </div>
               </div>
+              {producesMetal && physicalState !== 'solid' && (
+                <div>
+                  <div className="text-xs text-slate-500">
+                    {experiment.cathode.productName} Deposited
+                  </div>
+                  <div
+                    className="text-lg font-mono font-semibold tabular-nums text-amber-800"
+                    data-testid="metal-mass-readout"
+                  >
+                    +{deposition.depositedMassGrams.toFixed(2)} g
+                  </div>
+                </div>
+              )}
               <div>
                 <div className="text-xs text-slate-500">Ions Present</div>
                 <div className="text-sm font-mono font-medium text-slate-800">

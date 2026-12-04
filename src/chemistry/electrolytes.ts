@@ -631,6 +631,77 @@ export function evaluateElectrolysis(
   };
 }
 
+export interface LabDepositionState {
+  depositProgress: number; // 0 to 100
+  depositedMassGrams: number; // realistic GCSE bench scale (e.g. 0.00 g -> ~1.60 g)
+  elapsedSeconds: number;
+}
+
+export function createInitialDepositionState(): LabDepositionState {
+  return {
+    depositProgress: 0,
+    depositedMassGrams: 0,
+    elapsedSeconds: 0,
+  };
+}
+
+/**
+ * Advances cathode metal deposition over time proportionally to current (Faraday's law).
+ * For non-metal (gas-only) cathodes, tracks elapsedSeconds while keeping metal mass at 0.
+ */
+export function stepLabDeposition(
+  state: LabDepositionState,
+  simulation: LabSimulationResult,
+  experiment: ElectrolyteExperiment,
+  deltaSeconds: number
+): LabDepositionState {
+  if (!simulation.canConduct || simulation.currentAmps <= 0 || deltaSeconds <= 0) {
+    return state;
+  }
+
+  const nextElapsed = Number((state.elapsedSeconds + deltaSeconds).toFixed(2));
+  const producesMetal =
+    experiment.cathode.appearance === 'metal-coat' ||
+    experiment.cathode.appearance === 'molten-metal';
+
+  if (!producesMetal) {
+    return {
+      ...state,
+      elapsedSeconds: nextElapsed,
+    };
+  }
+
+  // Visual classroom pacing: at 6V (~1.3-1.6A) reaches full thick coat in ~10s; at 12V in ~5s
+  const progressDelta = deltaSeconds * simulation.currentAmps * 7.2;
+  const nextProgress = Math.min(100, Number((state.depositProgress + progressDelta).toFixed(1)));
+  // Scale deposited mass cleanly up to ~1.60 g at 100% progress
+  const nextMass = Number(((nextProgress / 100) * 1.6).toFixed(2));
+
+  return {
+    depositProgress: nextProgress,
+    depositedMassGrams: nextMass,
+    elapsedSeconds: nextElapsed,
+  };
+}
+
+/**
+ * Blue Cu2+(aq) solutions visibly fade as Cu2+ ions are reduced onto the cathode.
+ */
+export function computeSolutionOpacity(
+  experiment: ElectrolyteExperiment,
+  depositProgress: number
+): number {
+  const isCopperSolution =
+    experiment.mode === 'aqueous' && experiment.cation.formula === 'Cu^2+';
+  if (!isCopperSolution) {
+    return experiment.solutionTintOpacity;
+  }
+  const fadeFactor = Math.min(1, Math.max(0, depositProgress / 100));
+  return Number(
+    Math.max(0.08, experiment.solutionTintOpacity * (1 - fadeFactor * 0.72)).toFixed(3)
+  );
+}
+
 export const CELL_ANATOMY_PARTS: CellAnatomyPart[] = [
   {
     id: 'dc-power',

@@ -3,6 +3,9 @@ import type {
   LabSimulationResult,
   PhysicalState,
 } from '../chemistry/types';
+import { computeSolutionOpacity } from '../chemistry/electrolytes';
+import { formatGasRiseLabel } from '../chemistry/microscope';
+import type { ElectrodeSide } from '../chemistry/microscope';
 
 interface ElectrolyticCellSVGProps {
   experiment: ElectrolyteExperiment;
@@ -11,6 +14,9 @@ interface ElectrolyticCellSVGProps {
   voltage: number;
   simulation: LabSimulationResult;
   activeGasTest: 'cathode' | 'anode' | null;
+  depositProgress: number;
+  depositedMassGrams: number;
+  onZoomElectrode?: (side: ElectrodeSide) => void;
 }
 
 function formatSvgIon(formula: string): string {
@@ -25,6 +31,10 @@ function formatSvgIon(formula: string): string {
     .replace(/2/g, '₂');
 }
 
+function formatShortMolecule(formula: string): string {
+  return formula.replace(/\((g|aq|l|s)\)/g, '').replace(/2/g, '₂');
+}
+
 export function ElectrolyticCellSVG({
   experiment,
   physicalState,
@@ -32,6 +42,9 @@ export function ElectrolyticCellSVG({
   voltage,
   simulation,
   activeGasTest,
+  depositProgress,
+  depositedMassGrams,
+  onZoomElectrode,
 }: ElectrolyticCellSVGProps) {
   const isFlowing = simulation.canConduct && isPowerOn && voltage > 0;
   const isMolten = physicalState === 'molten';
@@ -42,8 +55,16 @@ export function ElectrolyticCellSVG({
 
   const cathodeProduct = simulation.cathodeOutcome;
   const anodeProduct = simulation.anodeOutcome;
+  const dynamicSolutionOpacity = computeSolutionOpacity(experiment, depositProgress);
 
   const animDuration = Math.max(0.55, 1.5 - voltage * 0.075);
+
+  // Metal deposition geometry scaled smoothly by depositProgress (0..100)
+  const clampedDeposit = Math.min(100, Math.max(0, depositProgress));
+  const hasVisibleDeposit = !isSolid && clampedDeposit > 0.5;
+  const coatExtraThickness = (clampedDeposit / 100) * 12; // grows 0px -> 12px on each side
+  const moltenRx = 14 + (clampedDeposit / 100) * 46; // grows 14 -> 60
+  const moltenRy = 4.5 + (clampedDeposit / 100) * 10.5; // grows 4.5 -> 15
 
   return (
     <div
@@ -51,6 +72,7 @@ export function ElectrolyticCellSVG({
       data-testid="electrolytic-cell-stage"
       data-conducting={isFlowing ? 'true' : 'false'}
       data-state={physicalState}
+      data-deposit-progress={Math.round(clampedDeposit)}
     >
       <svg
         viewBox="0 0 720 460"
@@ -75,6 +97,16 @@ export function ElectrolyticCellSVG({
             <stop offset="65%" stopColor="#EA580C" />
             <stop offset="100%" stopColor="#0284C7" />
           </linearGradient>
+          <radialGradient id="solidCationSphere" cx="35%" cy="30%" r="68%">
+            <stop offset="0%" stopColor="#F0F9FF" />
+            <stop offset="55%" stopColor="#BAE6FD" />
+            <stop offset="100%" stopColor="#7DD3FC" />
+          </radialGradient>
+          <radialGradient id="solidAnionSphere" cx="35%" cy="30%" r="68%">
+            <stop offset="0%" stopColor="#FFF1F2" />
+            <stop offset="55%" stopColor="#FECACA" />
+            <stop offset="100%" stopColor="#FCA5A5" />
+          </radialGradient>
         </defs>
 
         {/* Subtle lab graph backdrop */}
@@ -231,7 +263,8 @@ export function ElectrolyticCellSVG({
               height="168"
               rx="10"
               fill={experiment.solutionColor}
-              fillOpacity={experiment.solutionTintOpacity}
+              fillOpacity={dynamicSolutionOpacity}
+              style={{ transition: 'fill-opacity 350ms ease' }}
             />
             <ellipse
               cx="360"
@@ -239,70 +272,85 @@ export function ElectrolyticCellSVG({
               rx="194"
               ry="7"
               fill={experiment.solutionColor}
-              fillOpacity={Math.min(0.7, experiment.solutionTintOpacity + 0.18)}
+              fillOpacity={Math.min(0.7, dynamicSolutionOpacity + 0.16)}
+              style={{ transition: 'fill-opacity 350ms ease' }}
             />
           </g>
         )}
 
-        {/* Solid ionic lattice crystals at bottom when physicalState === 'solid' */}
+        {/* Solid giant ionic lattice at bottom when physicalState === 'solid' */}
         {isSolid && (
-          <g>
+          <g data-testid="solid-ionic-lattice" data-lattice-touching="true">
+            {/* Compact crystalline backing hugging the packed ion block */}
             <rect
-              x="170"
-              y="264"
-              width="380"
-              height="124"
-              rx="8"
-              fill="#F1F5F9"
-              stroke="#CBD5E1"
-              strokeDasharray="4 4"
+              x="174"
+              y="277"
+              width="372"
+              height="112"
+              rx="6"
+              fill="#E2E8F0"
+              fillOpacity="0.48"
+              stroke="#94A3B8"
+              strokeWidth="1"
             />
-            {/* Fixed alternating ionic lattice */}
+            {/* Tightly packed alternating ionic lattice: rCation(12) + rAnion(14) = 26px step so every neighbour touches */}
             {[0, 1, 2, 3].map((row) =>
-              [0, 1, 2, 3, 4, 5, 6, 7, 8].map((col) => {
-                const cx = 200 + col * 40;
-                const cy = 285 + row * 28;
+              [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((col) => {
+                const cx = 191 + col * 26;
+                const cy = 294 + row * 26;
                 const isCation = (row + col) % 2 === 0;
+                const r = isCation ? 12 : 14;
+                const ionText = isCation ? cationLabel : anionLabel;
                 return (
-                  <g key={`lat-${row}-${col}`}>
+                  <g key={`lat-${row}-${col}`} data-lattice-ion="true">
                     <circle
                       cx={cx}
                       cy={cy}
-                      r="11"
-                      fill={isCation ? '#E0F2FE' : '#FEE2E2'}
+                      r={r}
+                      fill={isCation ? 'url(#solidCationSphere)' : 'url(#solidAnionSphere)'}
                       stroke={isCation ? '#0284C7' : '#DC2626'}
                       strokeWidth="1.2"
                     />
                     <text
                       x={cx}
-                      y={cy + 3.5}
+                      y={cy + 3}
                       textAnchor="middle"
-                      className={`text-[8.5px] font-mono font-semibold ${
-                        isCation ? 'fill-sky-900' : 'fill-red-900'
-                      }`}
+                      className={`${
+                        ionText.length >= 4 ? 'text-[7.2px]' : 'text-[8.2px]'
+                      } font-mono font-bold ${isCation ? 'fill-sky-950' : 'fill-red-950'}`}
                     >
-                      {isCation ? cationLabel : anionLabel}
+                      {ionText}
                     </text>
                   </g>
                 );
               })
             )}
+            {/* Non-overlapping label positioned cleanly between the two electrodes */}
             <rect
-              x="228"
-              y="230"
-              width="264"
-              height="24"
-              rx="5"
+              x="256"
+              y="224"
+              width="208"
+              height="38"
+              rx="6"
               fill="#FEF3C7"
-              stroke="#F59E0B"
+              stroke="#D97706"
+              strokeWidth="1.2"
             />
             <text
               x="360"
-              y="246"
+              y="240"
               textAnchor="middle"
-              className="text-[11px] font-semibold fill-amber-900"
+              className="text-[10.5px] font-bold fill-amber-950"
             >
-              Fixed Ionic Lattice — Ions Cannot Move
+              Fixed Giant Ionic Lattice
+            </text>
+            <text
+              x="360"
+              y="254"
+              textAnchor="middle"
+              className="text-[9.5px] font-medium fill-amber-900"
+            >
+              Touching ions are locked in place
             </text>
           </g>
         )}
@@ -320,31 +368,100 @@ export function ElectrolyticCellSVG({
             stroke="#0F172A"
             strokeWidth="1.2"
           />
-          {/* Solid metal plating coat on cathode if active and metal-coat */}
-          {isFlowing && cathodeProduct?.appearance === 'metal-coat' && (
-            <rect
-              x="219"
-              y="224"
-              width="34"
-              height="140"
-              rx="5"
-              fill={cathodeProduct.visualColor}
-              fillOpacity="0.88"
-              stroke="#78350F"
-              strokeWidth="1"
-            />
+          {/* Progressive solid metal plating coat on cathode (persists when power turned off until Reset) */}
+          {hasVisibleDeposit && experiment.cathode.appearance === 'metal-coat' && (
+            <g>
+              <rect
+                x={222 - coatExtraThickness}
+                y="224"
+                width={28 + coatExtraThickness * 2}
+                height={138 + coatExtraThickness * 0.45}
+                rx="6"
+                fill={experiment.cathode.visualColor}
+                fillOpacity="0.93"
+                stroke="#451A03"
+                strokeWidth="1"
+              />
+              {/* Metallic crystalline nodules building along outer plated edges */}
+              {[240, 266, 294, 322, 348].map((ny, idx) => {
+                const noduleR = 1.6 + (clampedDeposit / 100) * (idx % 2 === 0 ? 3.8 : 2.8);
+                return (
+                  <g key={`nod-${idx}`}>
+                    <circle
+                      cx={222 - coatExtraThickness}
+                      cy={ny}
+                      r={noduleR}
+                      fill={experiment.cathode.visualColor}
+                      stroke="#451A03"
+                      strokeWidth="0.6"
+                    />
+                    <circle
+                      cx={250 + coatExtraThickness}
+                      cy={ny + 8}
+                      r={noduleR}
+                      fill={experiment.cathode.visualColor}
+                      stroke="#451A03"
+                      strokeWidth="0.6"
+                    />
+                  </g>
+                );
+              })}
+              {/* Live Metal Buildup Tag */}
+              <g transform="translate(24, 314)">
+                <rect x="0" y="0" width="124" height="44" rx="7" fill="#FFFBEB" stroke="#B45309" strokeWidth="1.2" />
+                <text x="10" y="17" className="text-[9.5px] font-bold fill-amber-900">
+                  {experiment.cathode.productName} Buildup
+                </text>
+                <text x="10" y="34" className="text-[11px] font-mono font-bold fill-slate-900">
+                  +{depositedMassGrams.toFixed(2)} g ({Math.round(clampedDeposit)}%)
+                </text>
+              </g>
+            </g>
           )}
-          {/* Molten metal pooling beneath cathode if molten-metal */}
-          {isFlowing && cathodeProduct?.appearance === 'molten-metal' && (
-            <ellipse
-              cx="236"
-              cy="382"
-              rx="42"
-              ry="10"
-              fill={cathodeProduct.visualColor}
-              stroke="#334155"
-              strokeWidth="1.2"
-            />
+
+          {/* Progressive molten metal pool beneath cathode */}
+          {hasVisibleDeposit && experiment.cathode.appearance === 'molten-metal' && (
+            <g>
+              {/* Molten sheen falling droplet while powered */}
+              {isFlowing && (
+                <circle
+                  cx="236"
+                  cy="368"
+                  r="4"
+                  fill={experiment.cathode.visualColor}
+                  stroke="#334155"
+                  strokeWidth="0.8"
+                />
+              )}
+              <ellipse
+                cx="236"
+                cy={386 - moltenRy * 0.45}
+                rx={moltenRx}
+                ry={moltenRy}
+                fill={experiment.cathode.visualColor}
+                stroke="#334155"
+                strokeWidth="1.3"
+              />
+              {/* Metallic highlight */}
+              <ellipse
+                cx={236 - moltenRx * 0.25}
+                cy={386 - moltenRy * 0.65}
+                rx={moltenRx * 0.35}
+                ry={Math.max(1.5, moltenRy * 0.25)}
+                fill="#FFFFFF"
+                fillOpacity="0.45"
+              />
+              {/* Live Molten Pool Mass Tag */}
+              <g transform="translate(24, 314)">
+                <rect x="0" y="0" width="124" height="44" rx="7" fill="#F1F5F9" stroke="#475569" strokeWidth="1.2" />
+                <text x="10" y="17" className="text-[9.5px] font-bold fill-slate-800">
+                  Molten {experiment.cathode.productName} Pool
+                </text>
+                <text x="10" y="34" className="text-[11px] font-mono font-bold fill-slate-900">
+                  {depositedMassGrams.toFixed(2)} g ({Math.round(clampedDeposit)}%)
+                </text>
+              </g>
+            </g>
           )}
         </g>
 
@@ -468,7 +585,7 @@ export function ElectrolyticCellSVG({
           </g>
         )}
 
-        {/* ==================== GAS BUBBLES AT ELECTRODES ==================== */}
+        {/* ==================== GAS BUBBLES & NAMED RISING GASES ==================== */}
         {isFlowing && cathodeProduct?.appearance === 'gas' && (
           <g>
             {[
@@ -491,6 +608,35 @@ export function ElectrolyticCellSVG({
                 style={{ animationDelay: b.d }}
               />
             ))}
+
+            {/* Rising named molecule bubbles escaping liquid surface */}
+            <g className="animate-bubble" style={{ animationDelay: '0.2s', animationDuration: '2.6s' }}>
+              <circle cx="266" cy="242" r="12" fill="#E0F2FE" stroke="#0284C7" strokeWidth="1.4" />
+              <text x="266" y="246" textAnchor="middle" className="text-[9.5px] font-mono font-bold fill-sky-900">
+                {formatShortMolecule(cathodeProduct.productFormula)}
+              </text>
+            </g>
+
+            {/* Explicit Gas Name Callout Rising Above Electrolyte */}
+            <g transform="translate(256, 160)">
+              <rect
+                x="0"
+                y="0"
+                width="102"
+                height="34"
+                rx="6"
+                fill="#FFFFFF"
+                fillOpacity="0.95"
+                stroke="#0284C7"
+                strokeWidth="1.3"
+              />
+              <text x="51" y="14" textAnchor="middle" className="text-[9.5px] font-bold fill-sky-800">
+                ↑ {cathodeProduct.productName} gas
+              </text>
+              <text x="51" y="27" textAnchor="middle" className="text-[9.5px] font-mono font-semibold fill-slate-700">
+                {formatGasRiseLabel(cathodeProduct.productName, cathodeProduct.productFormula).match(/\(([^)]+)\)/)?.[0] ?? ''} rising
+              </text>
+            </g>
           </g>
         )}
 
@@ -516,7 +662,93 @@ export function ElectrolyticCellSVG({
                 style={{ animationDelay: b.d }}
               />
             ))}
+
+            {/* Rising named molecule bubble escaping liquid surface */}
+            <g className="animate-bubble" style={{ animationDelay: '0.6s', animationDuration: '2.6s' }}>
+              <circle
+                cx="454"
+                cy="242"
+                r="12"
+                fill="#FFFFFF"
+                stroke={anodeProduct.visualColor}
+                strokeWidth="1.6"
+              />
+              <text x="454" y="246" textAnchor="middle" className="text-[9.5px] font-mono font-bold fill-slate-900">
+                {formatShortMolecule(anodeProduct.productFormula)}
+              </text>
+            </g>
+
+            {/* Explicit Gas Name Callout Rising Above Electrolyte */}
+            <g transform="translate(362, 160)">
+              <rect
+                x="0"
+                y="0"
+                width="104"
+                height="34"
+                rx="6"
+                fill="#FFFFFF"
+                fillOpacity="0.95"
+                stroke="#DC2626"
+                strokeWidth="1.3"
+              />
+              <text x="52" y="14" textAnchor="middle" className="text-[9.5px] font-bold fill-red-800">
+                ↑ {anodeProduct.productName}{' '}
+                {anodeProduct.productName === 'Bromine' || anodeProduct.productName === 'Iodine'
+                  ? 'vapour'
+                  : 'gas'}
+              </text>
+              <text x="52" y="27" textAnchor="middle" className="text-[9.5px] font-mono font-semibold fill-slate-700">
+                ({formatShortMolecule(anodeProduct.productFormula)}) rising
+              </text>
+            </g>
           </g>
+        )}
+
+        {/* Interactive Clickable Zoom Hotspots on Electrodes */}
+        {!isSolid && onZoomElectrode && (
+          <>
+            <g
+              transform="translate(236, 286)"
+              onClick={() => onZoomElectrode('cathode')}
+              className="cursor-pointer"
+            >
+              <circle
+                cx="0"
+                cy="0"
+                r="22"
+                fill="#0284C7"
+                fillOpacity="0.14"
+                stroke="#0284C7"
+                strokeWidth="1.6"
+                strokeDasharray="4 3"
+              />
+              <rect x="-24" y="14" width="48" height="16" rx="4" fill="#0F172A" fillOpacity="0.88" />
+              <text x="0" y="25" textAnchor="middle" className="text-[8.5px] font-semibold fill-white">
+                Zoom (−)
+              </text>
+            </g>
+
+            <g
+              transform="translate(484, 286)"
+              onClick={() => onZoomElectrode('anode')}
+              className="cursor-pointer"
+            >
+              <circle
+                cx="0"
+                cy="0"
+                r="22"
+                fill="#DC2626"
+                fillOpacity="0.14"
+                stroke="#DC2626"
+                strokeWidth="1.6"
+                strokeDasharray="4 3"
+              />
+              <rect x="-24" y="14" width="48" height="16" rx="4" fill="#0F172A" fillOpacity="0.88" />
+              <text x="0" y="25" textAnchor="middle" className="text-[8.5px] font-semibold fill-white">
+                Zoom (+)
+              </text>
+            </g>
+          </>
         )}
 
         {/* ==================== BEAKER GLASS OUTLINE ==================== */}

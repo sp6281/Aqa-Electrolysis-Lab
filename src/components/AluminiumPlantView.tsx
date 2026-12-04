@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Flame,
   Layers,
+  Microscope,
   Play,
   RefreshCw,
   RotateCcw,
@@ -18,12 +19,19 @@ import {
   stepAluminiumCell,
   tapMoltenAluminium,
 } from '../chemistry/aluminium';
+import {
+  getAluminiumElectrodeMechanism,
+  type ElectrodeSide,
+} from '../chemistry/microscope';
 import type { AluminiumFurnaceState } from '../chemistry/types';
 import { ChemFormula } from './ChemFormula';
+import { ElectrodeZoomView } from './ElectrodeZoomSVG';
 
 export function AluminiumPlantView() {
   const [furnace, setFurnace] = useState<AluminiumFurnaceState>(createInitialAluminiumState);
+  const [zoomTarget, setZoomTarget] = useState<ElectrodeSide | null>(null);
   const evaluation = evaluateFurnaceState(furnace);
+  const activeMechanism = zoomTarget ? getAluminiumElectrodeMechanism(zoomTarget) : null;
 
   // Smooth simulation loop while conducting (steps every 450ms for readable visual wear)
   useEffect(() => {
@@ -112,12 +120,67 @@ export function AluminiumPlantView() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT ZONE: Industrial Hall-Heroult Tank SVG + Chemical Equations */}
         <div className="lg:col-span-7 xl:col-span-8 space-y-5">
-          <div
-            className="bg-white rounded-xl border border-slate-200 overflow-hidden"
-            data-testid="aluminium-cell-stage"
-            data-cryolite={furnace.hasCryolite ? 'true' : 'false'}
-            data-conducting={evaluation.isConducting ? 'true' : 'false'}
-          >
+          {/* Microscope Zoom Bar for Aluminium Tank */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+              <Microscope className="w-3.5 h-3.5 text-[#0F4C81]" />
+              Inspect Electrode Chemistry
+            </span>
+            <div
+              className="inline-flex items-center p-1 bg-slate-100 rounded-lg border border-slate-200"
+              role="group"
+              aria-label="Aluminium cell zoom"
+            >
+              <button
+                type="button"
+                onClick={() => setZoomTarget(null)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  zoomTarget === null
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Full Tank
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomTarget('cathode')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  zoomTarget === 'cathode'
+                    ? 'bg-[#0284C7] text-white shadow-sm'
+                    : 'text-slate-700 hover:text-slate-900'
+                }`}
+              >
+                Zoom: Cathode (−)
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomTarget('anode')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  zoomTarget === 'anode'
+                    ? 'bg-[#DC2626] text-white shadow-sm'
+                    : 'text-slate-700 hover:text-slate-900'
+                }`}
+              >
+                Zoom: Carbon Anode (+)
+              </button>
+            </div>
+          </div>
+
+          {zoomTarget && activeMechanism ? (
+            <ElectrodeZoomView
+              mechanism={activeMechanism}
+              isActive={evaluation.isConducting || true}
+              depositProgress={furnace.moltenAlDepthPercent}
+              onExitZoom={() => setZoomTarget(null)}
+            />
+          ) : (
+            <div
+              className="bg-white rounded-xl border border-slate-200 overflow-hidden"
+              data-testid="aluminium-cell-stage"
+              data-cryolite={furnace.hasCryolite ? 'true' : 'false'}
+              data-conducting={evaluation.isConducting ? 'true' : 'false'}
+            >
             <svg
               viewBox="0 0 720 440"
               className="w-full h-auto block select-none"
@@ -345,8 +408,22 @@ export function AluminiumPlantView() {
               <text x="16" y="24" className="text-[11px] font-medium fill-slate-500">
                 Dashed outline shows original anode block size before burning to CO₂
               </text>
+
+              {/* Named Rising Gas Banner when active */}
+              {evaluation.isConducting && (
+                <g transform="translate(534, 62)">
+                  <rect x="0" y="0" width="174" height="32" rx="6" fill="#FFFBEB" stroke="#D97706" strokeWidth="1.2" />
+                  <text x="87" y="14" textAnchor="middle" className="text-[9.5px] font-bold fill-amber-950">
+                    ↑ Carbon dioxide gas (CO₂)
+                  </text>
+                  <text x="87" y="26" textAnchor="middle" className="text-[8.8px] font-mono fill-amber-800">
+                    Formed as O₂ burns C anodes
+                  </text>
+                </g>
+              )}
             </svg>
           </div>
+          )}
 
           {/* Live Status Banner + Key Equations */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
